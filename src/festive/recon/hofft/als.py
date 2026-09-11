@@ -1,0 +1,298 @@
+"""
+This file performs the following decomposition:
+    e^{-j2pi phase(r, t)} = sum_l sum_k b_l(r) e_k(r) h_{l,k}(t)
+    
+Where:
+- b_l are the apodization functions,
+- e_k(r) are the fixed (likely fourier) kernel bases,
+- h_{l,k}(t) are the kernel weights.
+
+The main idea is to alternating least squares (als). We alternate 
+between solving for the spatial apodization functions b_l(r), 
+and then for temporal kernel weights h_{l,k}(t).
+
+The functions below assume some operator access to a phase_model object. 
+This object performs the following two important operations:
+- phase_model.forward(x) = sum_r x(r) e^{-j 2pi phi(r, t)} 
+- phase_model.adjoint(y) = sum_t y(t) e^{j 2pi phi(r, t)}
+"""
+
+import torch
+import numpy as np
+
+from typing import Optional
+from einops import rearrange, einsum
+from tqdm import tqdm
+
+from ..algs import lin_solve
+from ..linops import naive_matvec
+
+__all__ = [
+    'als_iterations', 
+    'lstsq_spatial', 
+    'lstsq_temporal'
+]
+
+def als_iterations(phase_model: naive_matvec, 
+                   kern_bases: torch.Tensor,
+                   apods_init: torch.Tensor,
+                   mask: Optional[torch.Tensor] = None,
+                   max_iter: Optional[int] = 100,
+                   tol: float = 5e-3,
+                   check_convergence: bool = True,
+                   verbose: Optional[bool] = False) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Perform ALS iterations to solve for apodization functions and weights.
+    
+    Args
+    ----
+    phase_model : mr_recon.linop
+        linear operator for the phase operator
+    kern_bases : torch.Tensor
+        kernel bases with shape (K, *im_size)
+    apods_init : torch.Tensor
+        initial apodization functions with shape (L, *im_size)
+    mask : torch.Tensor, optional
+        image weighting mask with shape im_size
+    max_iter : int, optional
+        maximum number of iterations
+    verbose : bool, optional
+        whether to print progress
+    
+    Returns
+    -------
+    weights : torch.Tensor
+        weights with shape (L, K, *trj_size)
+    apods : torch.Tensor
+        apodization functions with shape (L, *im_size)
+    """
+    # Default mask
+    if mask is None:
+        mask = torch.ones_like(apods_init[0])
+        
+    # Weights only 
+    if max_iter == 0:
+        weights = lstsq_temporal(phase_model, kern_bases, apods_init, mask=mask)
+        return weights, apods_init
+    
+    # Stopping criteria
+    if check_convergence:
+        weight_diff = torch.inf
+        apod_diff = torch.inf
+
+    # Momentum term
+    # momentum = lambda k : k / (k + 3)
+    momentum = lambda k : .8
+    k0 = 0
+    
+    # ALS till max_iter
+    apods_prev = apods_init
+    weights_prev = None
+    pbar = tqdm(total=max_iter, desc='ALS iterations', disable=not verbose)
+    for k in range(max_iter):
+        
+        # ALS weight updates
+        weights = lstsq_temporal(phase_model, kern_bases, apods_prev, mask=mask)
+        if k > k0:
+            beta = momentum(k)
+            weights = weights + beta * (weights_prev - weights)
+        
+        # ALS apodization updates
+        apods = lstsq_spatial(phase_model, kern_bases, weights, mask=mask)
+        if k > k0:
+            apods = apods + beta * (apods_prev - apods)
+        
+        # check convergence
+        if check_convergence:
+            if weights_prev is not None:
+                weight_diff = torch.norm(weights - weights_prev) / (torch.norm(weights_prev) + 1e-8)
+                apod_diff = torch.norm(apods - apods_prev) / (torch.norm(apods_prev) + 1e-8)
+            else:
+                weight_diff = torch.inf
+                apod_diff = torch.inf
+            pbar.set_postfix({'weight_diff': f'{weight_diff:.3e}', 'apod_diff': f'{apod_diff:.3e}'})
+            if (weight_diff < tol and apod_diff < tol):
+                pbar.set_description(f'Converged after {k} iterations')
+                break
+        
+        # Update previous values
+        weights_prev = weights
+        apods_prev = apods
+
+        pbar.update(1)
+    pbar.close()
+
+    return weights, apods
+    
+def lstsq_spatial(phase_model: naive_matvec, 
+                  kern_bases: torch.Tensor, 
+                  weights: torch.Tensor,
+                  mask: Optional[torch.Tensor] = None,
+                  k_batch_size: Optional[int] = None,
+                  t_batch_size: Optional[int] = None,
+                  solver: Optional[str] = "pinv",
+                  lamda: Optional[float] = 0.0,) -> torch.Tensor:
+    """    
+    This function optimizes for the apodization functions 
+    given fixed weights via least squares.
+    
+    Args
+    ----
+    phase_model : naive_matvec
+        linear operator for the phase operator
+    kern_bases : torch.Tensor
+        kernel bases with shape (K, *im_size)
+    weights : torch.Tensor
+        weights with shape (L, K, *trj_size)
+    mask : torch.Tensor, optional
+        image weighting mask with shape im_size
+    k_batch_size : int, optional
+        batch size for kernel bases
+    t_batch_size : int, optional
+        batch size for temporal weights
+    solver : str, optional
+        solver for least squares
+    lamda : float, optional
+        regularization parameter for least squares
+    
+    Returns
+    -------
+    apods : torch.Tensor
+        solution with shape (L, *im_size)
+    """
+    # Consts
+    torch_dev = weights.device
+    im_size = kern_bases.shape[1:]
+    trj_size = weights.shape[2:]
+    weights_flt = rearrange(weights, 'L K ... -> L K (...)')
+    L = weights.shape[0]
+    K = kern_bases.shape[0]
+    T = np.prod(trj_size)
+    assert phase_model.ishape == im_size
+    assert phase_model.oshape == trj_size
+    
+    # Default
+    if k_batch_size is None:
+        k_batch_size = K
+    if t_batch_size is None:
+        t_batch_size = T
+    mask_in = True
+    if mask is None:
+        mask_in = False
+        mask = torch.ones(im_size, dtype=torch.complex64, device=torch_dev)
+    kern_bases *= mask
+    
+    AHA = torch.zeros((*im_size, L, L), dtype=torch.complex64, device=torch_dev)
+    AHB = torch.zeros((*im_size, L), dtype=torch.complex64, device=torch_dev)
+    
+    # Build cross terms
+    cross_terms = torch.zeros((L, K, L, K), dtype=torch.complex64, device=torch_dev)
+    for t1 in range(0, T, t_batch_size):
+        t2 = min(t1 + t_batch_size, T)
+        weights_batch = weights_flt[:, :, t1:t2] # L K T
+        cross_terms += einsum(weights_batch.conj(), weights_batch, 'L1 K1 T, L2 K2 T -> L1 K1 L2 K2')
+    
+    # Build AHB and AHA matrices
+    for k1 in range(0, K, k_batch_size):
+        k2 = min(k1 + k_batch_size, K)
+        
+        # AHB
+        weights_batch = weights[:, k1:k2, ...]
+        weights_batch = rearrange(weights_batch, 'L K ... -> (L K) ...')
+        imgs_batch = phase_model.adjoint(weights_batch).reshape((L, (k2-k1), *im_size)).conj() * mask
+        AHB += einsum(imgs_batch, kern_bases[k1:k2].conj(), 'L K ..., K ... -> ... L')
+        
+        # AHA
+        kern_cross = kern_bases[k1:k2, None].conj() * kern_bases[None, :]
+        AHA += einsum(kern_cross, cross_terms[:, k1:k2], 'K1 K2 ..., L1 K1 L2 K2 -> ... L1 L2')
+        
+    # Solve least squares
+    if mask_in:
+        Nvox = np.prod(im_size)
+        inds = mask.reshape(-1).bool()
+        apods = torch.zeros((Nvox, L), dtype=torch.complex64, device=torch_dev)
+        AHA = AHA.reshape((Nvox, L, L))[inds, :, :]
+        AHB = AHB.reshape((Nvox, L))[inds, :]
+        apods[inds] = lin_solve(AHA, AHB[..., None], solver=solver, lamda=lamda)[..., 0]
+        apods = apods.T.reshape((L, *im_size))
+    else:
+        apods = lin_solve(AHA, AHB[..., None], solver=solver, lamda=lamda)[..., 0] # *im_size L
+        apods = rearrange(apods, '... L -> L ...') * mask
+    
+    return apods   
+    
+def lstsq_temporal(phase_model: naive_matvec, 
+                   kern_bases: torch.Tensor, 
+                   apods: torch.Tensor, 
+                   mask: Optional[torch.Tensor] = None,
+                   lk_batch_size: Optional[int] = None,
+                   solver: Optional[str] = "pinv",
+                   lamda: Optional[float] = 0.0,) -> torch.Tensor:
+    """
+    This function optimizes for the weights given fixed apodization functions.
+    
+    Args
+    ----
+    phase_model : naive_matvec
+        linear operator for the phase operator
+    kern_bases : torch.Tensor
+        kernel bases with shape (K, *im_size)
+    apods : torch.Tensor
+        apodization functions with shape (L, *im_size)
+    mask : torch.Tensor, optional
+        image weighting mask with shape im_size
+    k_batch_size : int, optional
+        batch size over combined L and K dimension
+    solver : str, optional
+        solver for least squares
+    lamda : float, optional
+        regularization parameter for least squares    
+    
+    Returns
+    -------
+    weights : torch.Tensor
+        weights with shape (L, K, *trj_size)
+    """
+    # Consts
+    L = apods.shape[0]
+    K = kern_bases.shape[0]
+    torch_dev = apods.device
+    im_size = kern_bases.shape[1:]
+    trj_size = phase_model.oshape
+    assert phase_model.ishape == im_size
+    
+    # Default
+    if lk_batch_size is None:
+        lk_batch_size = L * K
+    if mask is None:
+        mask = torch.ones(im_size, dtype=torch.complex64, device=torch_dev)
+    
+    bases = (kern_bases[None,] * apods[:, None]) * mask # TODO: only use bases in region defined by mask?
+    AHA = torch.zeros((L, K, L, K), dtype=kern_bases.dtype, device=kern_bases.device)
+    AHB = torch.zeros((L, K, *trj_size), dtype=kern_bases.dtype, device=kern_bases.device)
+    
+    # Inds for both l and k
+    l_inds = torch.arange(L, device=torch_dev)
+    k_inds = torch.arange(K, device=torch_dev)
+    linds, kinds = torch.meshgrid(l_inds, k_inds, indexing='ij')
+    linds = linds.flatten()
+    kinds = kinds.flatten()
+    
+    # Build AHA and AHB
+    for lk1 in range(0, L*K, lk_batch_size):
+        lk2 = min(lk1 + lk_batch_size, L*K)
+        ls = linds[lk1:lk2]
+        ks = kinds[lk1:lk2]
+        AHA[ls, ks] += einsum(bases[ls, ks].conj(), bases, 'lk ..., L K ... -> lk L K')
+        temp_batch = phase_model.forward(bases[ls, ks].conj()) # (L K) *trj_size
+        AHB[ls, ks, ...] += temp_batch
+    
+    # Solve least squares
+    AHA_flt = rearrange(AHA, 'L1 K1 L2 K2 -> (L1 K1) (L2 K2)')
+    AHB_flt = rearrange(AHB, 'L K ... -> (L K) (...)')
+
+    # override solver to pinv if problem is small
+    soln_flt = lin_solve(AHA_flt, AHB_flt, solver=solver, lamda=lamda) # (L K) (...)
+    soln = soln_flt.reshape(AHB.shape)
+        
+    return soln

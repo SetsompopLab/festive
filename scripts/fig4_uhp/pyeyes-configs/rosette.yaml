@@ -1,0 +1,368 @@
+{
+    "viewer_config": {
+        "vdim_horiz": {
+            "type": "ObjectSelector",
+            "value": "x",
+            "default": "x",
+            "objects": [
+                "x",
+                "y",
+                "z"
+            ]
+        },
+        "vdim_vert": {
+            "type": "ObjectSelector",
+            "value": "y",
+            "default": "y",
+            "objects": [
+                "x",
+                "y",
+                "z"
+            ]
+        },
+        "single_image_toggle": {
+            "type": "Boolean",
+            "value": false,
+            "default": false
+        },
+        "display_images": {
+            "type": "ListSelector",
+            "value": [
+                "Target (Uncorrected)",
+                "Target (Festive)",
+                "Target (Skope)"
+            ],
+            "default": [],
+            "objects": [
+                "Target (Uncorrected)",
+                "Target (Festive)",
+                "Target (Skope)"
+            ]
+        },
+        "config_path": {
+            "type": "String",
+            "value": "./pyeyes-configs/rosette.yaml",
+            "default": "./config.yaml"
+        },
+        "html_export_path": {
+            "type": "String",
+            "value": "./viewer.html",
+            "default": "./viewer.html"
+        },
+        "html_export_page_name": {
+            "type": "String",
+            "value": "MRI Viewer",
+            "default": "MRI Viewer"
+        }
+    },
+    "slicer_config": {
+        "title_font_size": {
+            "type": "Number",
+            "value": 12,
+            "default": 12,
+            "bounds": [
+                2,
+                36
+            ],
+            "step": 1
+        },
+        "vmin": {
+            "type": "Number",
+            "value": 0.003797199111431837,
+            "default": 0.003797199111431837,
+            "bounds": [
+                0.0,
+                0.09492997825145721
+            ],
+            "step": 0.0009492997778579593
+        },
+        "vmax": {
+            "type": "Number",
+            "value": 0.050312888226471834,
+            "default": 0.050312888226471834,
+            "bounds": [
+                0.0,
+                0.09492997825145721
+            ],
+            "step": 0.0009492997778579593
+        },
+        "size_scale": {
+            "type": "Number",
+            "value": 400,
+            "default": 400,
+            "bounds": [
+                200,
+                1000
+            ],
+            "step": 10
+        },
+        "flip_ud": {
+            "type": "Boolean",
+            "value": false,
+            "default": false
+        },
+        "flip_lr": {
+            "type": "Boolean",
+            "value": false,
+            "default": false
+        },
+        "cplx_view": {
+            "type": "ObjectSelector",
+            "value": "mag",
+            "default": "mag",
+            "objects": [
+                "mag",
+                "phase",
+                "real",
+                "imag"
+            ]
+        },
+        "display_images": {
+            "type": "ListSelector",
+            "value": [
+                "Target (Uncorrected)",
+                "Target (Festive)",
+                "Target (Skope)"
+            ],
+            "default": [],
+            "objects": [
+                "Target (Uncorrected)",
+                "Target (Festive)",
+                "Target (Skope)"
+            ]
+        },
+        "display_image_titles": {
+            "type": "Dict",
+            "value": {
+                "Target (Uncorrected)": "Target (Uncorrected)",
+                "Target (Festive)": "Target (Festive)",
+                "Target (Skope)": "Target (Skope)"
+            },
+            "default": {}
+        },
+        "display_image_titles_visible": {
+            "type": "Boolean",
+            "value": true,
+            "default": true
+        },
+        "display_error_map_titles_visible": {
+            "type": "Boolean",
+            "value": false,
+            "default": false
+        },
+        "grid_visible": {
+            "type": "Boolean",
+            "value": false,
+            "default": false
+        },
+        "text_font": {
+            "type": "ObjectSelector",
+            "value": "Times",
+            "default": "Times"
+        },
+        "cmap": {
+            "type": "ObjectSelector",
+            "value": "gray",
+            "default": "gray"
+        },
+        "colorbar_on": {
+            "type": "Boolean",
+            "value": true,
+            "default": true
+        },
+        "colorbar_label": {
+            "type": "String",
+            "value": "",
+            "default": ""
+        },
+        "dim_indices": {
+            "type": "Dict",
+            "value": {
+                "z": 1
+            },
+            "default": {
+                "z": 1
+            }
+        },
+        "lr_crop": {
+            "type": "Range",
+            "value": [
+                27,
+                186
+            ],
+            "default": [
+                0,
+                100
+            ],
+            "bounds": [
+                0,
+                220
+            ],
+            "step": 1
+        },
+        "ud_crop": {
+            "type": "Range",
+            "value": [
+                0,
+                201
+            ],
+            "default": [
+                0,
+                100
+            ],
+            "bounds": [
+                0,
+                220
+            ],
+            "step": 1
+        },
+        "roi_state": {
+            "value": 3,
+            "enum_class": "ROI_STATE"
+        },
+        "roi_cmap": {
+            "type": "ObjectSelector",
+            "value": "Same",
+            "default": "Same"
+        },
+        "roi_mode": {
+            "value": 0,
+            "enum_class": "ROI_VIEW_MODE"
+        },
+        "metrics_reference": {
+            "type": "ObjectSelector",
+            "value": "Target (Skope)",
+            "default": "",
+            "objects": [
+                "Target (Uncorrected)",
+                "Target (Festive)",
+                "Target (Skope)"
+            ]
+        },
+        "metrics_state": {
+            "value": 2,
+            "enum_class": "METRICS_STATE"
+        },
+        "error_map_scale": {
+            "type": "Number",
+            "value": 1.0,
+            "default": 1.0,
+            "bounds": null,
+            "step": null
+        },
+        "error_map_type": {
+            "type": "ObjectSelector",
+            "value": "L1Diff",
+            "default": "L1Diff"
+        },
+        "error_map_cmap": {
+            "type": "ObjectSelector",
+            "value": "inferno",
+            "default": "inferno"
+        },
+        "normalize_error_map": {
+            "type": "Boolean",
+            "value": true,
+            "default": true
+        },
+        "normalize_for_display": {
+            "type": "Boolean",
+            "value": false,
+            "default": false
+        },
+        "metrics_text_types": {
+            "type": "ListSelector",
+            "value": [
+                "NRMSE"
+            ],
+            "default": []
+        },
+        "metrics_text_location": {
+            "value": "Top Left",
+            "enum_class": "ROI_LOCATION"
+        },
+        "metrics_text_font_size": {
+            "type": "Number",
+            "value": 12,
+            "default": 12,
+            "bounds": [
+                5,
+                24
+            ],
+            "step": 1
+        },
+        "rebuild_figure_flag": {
+            "type": "Boolean",
+            "value": false,
+            "default": false
+        },
+        "scroll_dim": {
+            "type": "String",
+            "value": "z",
+            "default": null
+        },
+        "popup_pixel_enabled": {
+            "type": "Boolean",
+            "value": false,
+            "default": false
+        },
+        "popup_pixel_show_location": {
+            "type": "Boolean",
+            "value": true,
+            "default": true
+        },
+        "popup_pixel_location": {
+            "value": "Default",
+            "enum_class": "POPUP_LOCATION"
+        },
+        "popup_pixel_on_error_maps": {
+            "type": "Boolean",
+            "value": true,
+            "default": true
+        },
+        "popup_pixel_color": {
+            "type": "Color",
+            "value": "#006dae",
+            "default": "#006dae"
+        },
+        "popup_font_size": {
+            "type": "Number",
+            "value": 10,
+            "default": 10,
+            "bounds": [
+                3,
+                30
+            ],
+            "step": 1
+        },
+        "popup_pixel_coordinate_x": {
+            "type": "Number",
+            "value": -1,
+            "default": -1,
+            "bounds": null,
+            "step": null
+        },
+        "popup_pixel_coordinate_y": {
+            "type": "Number",
+            "value": -1,
+            "default": -1,
+            "bounds": null,
+            "step": null
+        }
+    },
+    "roi_config": {
+        "roi_loc": "Top Right",
+        "zoom_scale": 2.0,
+        "color": "red",
+        "line_width": 2,
+        "zoom_order": 2,
+        "point1": {
+            "x": 122,
+            "y": 16
+        },
+        "point2": {
+            "x": 172.99999999999997,
+            "y": 67.00000000000001
+        }
+    }
+}
