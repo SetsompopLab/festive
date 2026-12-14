@@ -23,7 +23,8 @@ device = torch.device(device_idx)
 
 data_path = Path(__file__).parent.parent.parent / "data" / "fig2"
 
-mps = torch.load(data_path / "mps.pt", map_location=device, weights_only=True)
+Ncoil = 12
+mps = torch.load(data_path / "mps.pt", map_location=device, weights_only=True)[:Ncoil]
 coeffdat = torch.load(data_path / "coeffs.pt", map_location="cpu", weights_only=True)
 kspha = coeffdat["coeffs"][:, 0]
 times = coeffdat["times"]
@@ -107,7 +108,7 @@ def plot_clean(x, ax=None, cmap='jet', vmin=-np.pi, vmax=np.pi, slc=None):
 phs = create_sh_phase(im_size)
 print([round(p.abs().max().item(), 2) for p in phs])
 phs = torch.exp(1j * 2 * torch.pi * phs).angle()
-titles = ["Linear, 0.5 Phase Wrap", "Quadratic, 1 Phase Wrap", "Cubic, 2 Phase Wraps"]
+titles = ["Linear, 0.5 Phase Wrap", "Quadratic, 1 Phase Wrap", "Cubic, 1.5 Phase Wraps"]
 fig, ax = plt.subplots(1, 3, figsize=(12, 4))
 for i in range(3):
     plot_clean(phs[i], ax=ax[i])
@@ -137,14 +138,14 @@ for kernel, kstr in kernels.items():
 print(f"Solve time: {tsolve:.2f}s")
 
 # Create Plot
-phs_titles = ["Linear, 0.5 Phase Wrap", "Quadratic, 1 Phase Wrap", "Cubic, 2 Phase Wraps"]
+phs_titles = ["Linear, 0.5 Phase Wrap", "Quadratic, 1 Phase Wrap", "Cubic, 1.5 Phase Wraps"]
 Nkern = len(kernels)
 Nphs = len(phs_titles)
 fig = plt.figure(figsize=(15, 12), dpi=250)
 gs_main = GridSpec(1, 4, width_ratios=[1.8, Nkern, 0.08, 1])
 gs_left = GridSpecFromSubplotSpec(Nphs, 1, gs_main[0], hspace=0.05)
 gs_middle = GridSpecFromSubplotSpec(Nphs * 2, Nkern, gs_main[1], hspace=0)
-gs_right = GridSpecFromSubplotSpec(Nphs * 2, 1, gs_main[3], hspace=0)
+gs_right = GridSpecFromSubplotSpec(Nphs * 4, 1, gs_main[3], hspace=0)
 for i in range(Nphs):
     ax = plt.subplot(gs_left[i])
     plot_clean(phs[i], ax=ax)
@@ -163,7 +164,7 @@ for i in range(Nphs):
         print(f"   {kstr}: {(np.linalg.norm(kerr.flatten())/np.linalg.norm(tgt.flatten())):0.3f}")
         if i == 0:
             ax.set_title(kstr)
-for i in range(Nphs * 2):
+for i in range(Nphs * 4):
     mp = mps[i].abs()
     ax = plt.subplot(gs_right[i])
     plot_clean(mp, ax=ax, cmap='gray', vmin=0, vmax=mp.max())

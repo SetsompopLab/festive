@@ -50,7 +50,7 @@ from festive.dataloader.psdconfig import PSDHeaderFestive, load_header
 
 @dataclass
 class Args:
-    device_idx: int = 1
+    device_idx: int = 0
     reprocess: bool = False
     verbose: bool = True
     festive_estimate_asym = False

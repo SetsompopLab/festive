@@ -6,7 +6,7 @@ from pathlib import Path
 
 from skope_helpers import fit_skope_multiprobe_wrapper, SKOPE_ROOT
 
-device_idx = 1
+device_idx = 0
 device = torch.device(device_idx)
 
 # Constants

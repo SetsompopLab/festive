@@ -3,7 +3,10 @@ This script generates the plot of spherical harmonic coefficients between FESTiV
 """
 import numpy as np
 import torch
+import tyro
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 import matplotlib.pyplot as plt
 import matplotlib
 matplotlib.use('webagg')
@@ -15,11 +18,17 @@ from festive.data_processing.waveforms import derive_gradient_waveforms
 from festive.fit.sh import SH_COEFFICIENT_NAMES
 from festive.plot.sh import find_worst_case_phase
 
-data_dir = Path(__file__).parent.parent.parent / "data" / "fig4"
-scan_type = "spiral"
-scan_folder = data_dir / scan_type
 
-header = load_header(data_dir / "spiral" / "header.yaml")
+@dataclass
+class Args:
+    run_name: Literal["spiral", "rosette"] = "spiral"
+
+
+args = tyro.cli(Args)
+data_dir = Path(__file__).parent.parent.parent / "data" / "fig4"
+scan_folder = data_dir / args.run_name
+
+header = load_header(scan_folder / "header.yaml")
 trjd = torch.load(scan_folder / "target" / "trj.pt", weights_only=True, map_location="cpu")
 mask = torch.load(scan_folder / "source" / "recon" / "recons.pt", map_location="cpu")["mps"].norm(dim=0) > 0
 coords = get_imaging_coordinates(header, mask.shape[:2])
@@ -36,14 +45,14 @@ tt = tt - tt.min()
 ttmax = tt.max() + 0.5
 
 # Skope
-kspha_skope = torch.load(data_dir / "skope" / f"{scan_type}.pt", weights_only=True, map_location="cpu")
+kspha_skope = torch.load(data_dir / "skope" / f"{args.run_name}.pt", weights_only=True, map_location="cpu")
 
 """
 Plot waveforms
 """
 trj = trj_nom
 grad = grad_nom
-slew = derive_gradient_waveforms(grad, 'grad', dt=1e-3)[-1]
+slew = derive_gradient_waveforms(grad, 'grad', dt=header.dt * 1e3)[-1]
 stack = torch.concatenate([grad[tslc, 0], slew[tslc, 0],], dim=-1).cpu().numpy()
 N = stack.shape[-1]
 fig, ax = plt.subplots(1, 3, figsize=(N*6, 4.1), sharey=False, sharex=False, dpi=400, width_ratios=[1, 2.5, 2.5])

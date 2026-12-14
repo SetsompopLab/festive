@@ -40,7 +40,7 @@ from festive.dataloader.psdconfig import PSDHeaderFestive, load_header
 
 @dataclass
 class Args:
-    device_idx: int = 1
+    device_idx: int = 0
     reprocess: bool = False
     verbose: bool = True
     run_name: str = "rosette"
@@ -181,5 +181,5 @@ cleanup_device(device)
 # View Recons
 launch_comparative_viewer(
     recons_plot, "xyz", "xy", title=f"UHP FESTiVE {run_name_recon}",
-    config_path = f"./pyeyes-configs/{run_name}.yaml"
+    config_path = Path(__file__).resolve().parent / "pyeyes-configs" / f"{run_name}.yaml"
 )

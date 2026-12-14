@@ -17,12 +17,11 @@ from loguru import logger
 from scipy.ndimage import gaussian_filter1d
 from tqdm import tqdm
 
-from mr_util.utils import gen_grd, spatial_resize
+from mr_util.utils import spatial_resize
 from mr_util.unwrap import torch_unwrap_1d
 
 from .. import PYEYES_DIR
 from ..recon.coils import compress_coils
-from ..recon.linops import batching_params
 from ..data_processing.epti import get_coil_sensitivites
 from ..data_processing.coco import get_coco_phase_axial, form_coco_spatials, form_coco_temporals
 from ..data_processing.waveforms import derive_gradient_waveforms
@@ -30,10 +29,10 @@ from ..dataloader.coordinates import get_imaging_coordinates, orient_image_inpla
 from ..dataloader.psdconfig import PSDHeaderFestive, ScanPlane, load_header, MriVendor
 from ..est import ComplexLatentFestiveMLP, FestiveModelConfig
 from ..est.src import create_festive_kernel, epti_interp_to_src_trj_interp_img_space
-from ..fit import DiscreteSphericalHarmonicTransform
+from ..fit.sh import DiscreteSphericalHarmonicTransform, form_spherical_bases
 from ..yaml import yaml_deserialize_object, yaml_serialize_object
 from ..plot.phase import plot_contour_phasemaps
-from ..recon.higher_order import ImperfParams, ReconParams, EncodingType, ReconType, imperf_recon_wrapper, imperf_linop
+from ..recon.higher_order import ImperfParams, ReconParams, EncodingType, ReconType, imperf_recon_wrapper
 from ..utils import batch_iterator, cleanup_device
 from .src_recon import SourceReconPipelineConfig, source_recon_pipeline
 from .festive import FestivePipeline, FestivePipelineConfig
@@ -149,167 +148,6 @@ class FestiveReconPipelineOutput:
     times: Float[torch.Tensor, "Nt"]
 
 
-def sim_src_tar(
-        header: PSDHeaderFestive,
-        cfg: FestiveReconPipelineConfig,
-        device: torch.device,
-        ksp_orig: torch.Tensor,
-        trj_orig: torch.Tensor,
-        festive_kernel: torch.Tensor,
-        coord_ofs: torch.Tensor,
-        grad: torch.Tensor,
-        dcf: torch.Tensor,
-        times: torch.Tensor,
-        im_size_rec: Tuple[int, int],
-        mps_recon: torch.Tensor,
-        b0_recon: torch.Tensor,
-        coords_recon: torch.Tensor,
-        skopeCoeffs: torch.Tensor,
-        skopeCoeffs_sim: Optional[torch.Tensor] = None,
-        remove_coco_src_data: bool = False,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-    """
-    Simulate source and target k-space data using Skope.
-    Pretty realistic but doesn't include T2* or magnitude effects.
-
-    """
-
-    if skopeCoeffs_sim is None:
-        skopeCoeffs_sim = skopeCoeffs
-
-    for coefficients in (skopeCoeffs, skopeCoeffs_sim):
-        if coefficients.ndim != 3 or coefficients.shape[:2] != times.shape:
-            raise ValueError(
-                "Skope coefficients must have shape (time, shot, coefficient) matching times"
-            )
-        if not coefficients.is_floating_point() or not torch.isfinite(coefficients).all():
-            raise ValueError("Skope coefficients must be finite real values")
-
-    # X init for skope
-    tar_ndim = header.coord.ndim
-    Nc = mps_recon.shape[0]
-    Nz = ksp_orig.shape[1]
-    Nc_rec = cfg.Ncoil_recon or Nc
-    ksp_gt_rec = ksp_orig[:Nc_rec].clone()
-    Nslc = ksp_gt_rec.shape[1]
-    dcf_rec = dcf.float().clone()
-    times_rec = times.float().clone()
-    trj_rec = trj_orig[:, :, :2].float().clone()
-    grad_rec = grad[:, ..., :tar_ndim].float().clone()
-    recon_skope = torch.zeros((*im_size_rec, Nslc), dtype=torch.complex64, device=device)
-    imperf_cfg = ImperfParams(
-        encoding_type = EncodingType.HOFFT,
-        enable_coco=cfg.correct_coco and remove_coco_src_data, 
-        enable_b0=True,
-        enable_kspha=True,
-        L = int(cfg.L_hofft_recon * 1.5),
-        correct_coco_asym_dev=cfg.correct_coco_asym_dev,
-        kernel_size=5,
-    )
-    rec_cfg = ReconParams(
-        recon_type=ReconType.CG,
-        max_iter=12,
-        lamda=1e-3,
-        max_eigen='rough',
-    )
-    for i in tqdm(range(Nslc), desc="gt recon", leave=False):
-        mps_ = mps_recon[:Nc_rec, ..., i].to(device)
-        recon_skope[..., i] = imperf_recon_wrapper(
-            header,
-            ksp_gt_rec[:, i].clone().to(device),
-            mps_.clone(),
-            trj_rec.clone().to(device),
-            dcf_rec.clone().to(device),
-            coords=coords_recon[:, :, i].clone().to(device),
-            grad=grad_rec.clone().to(device),
-            times=times_rec.clone().to(device),
-            b0=b0_recon[:, :, i].clone().to(device),
-            kspha=skopeCoeffs.clone().to(device),
-            cfg=imperf_cfg,
-            rec_cfg=rec_cfg,
-            fov_shifts=cfg.fov_shifts,
-        )
-
-    cleanup_device(device)
-
-    Nrep = coord_ofs.shape[0]
-    Nk = festive_kernel.shape[0]
-    Nt, Npe = trj_orig.shape[:2]
-
-    trj_src_ = trj_orig[:, :, None].float() + festive_kernel[None, None, :].float().to(trj_orig.device)
-
-    # simulate without magnitude changes
-    ksp_tar = torch.zeros((Nc, Nz, Nrep, Nt, Npe), dtype=torch.complex64).to(device)
-    ksp_src = torch.zeros((Nc, Nz, Nrep, Nt, Npe, Nk), dtype=torch.complex64).to(device)
-    sim_cfg = ImperfParams(
-        encoding_type=EncodingType.EXPANDED_ENCODING, # TODO: speed up with HOFFT
-        enable_b0=True,
-        enable_kspha=True,
-        enable_coco=cfg.correct_coco and remove_coco_src_data, 
-        correct_coco_asym_dev=cfg.correct_coco_asym_dev,
-    )
-    x_gt = recon_skope.clone().to(device)
-    sim_size = x_gt.shape[:2]
-    bparams = batching_params(coil_batch_size=Nc, field_batch_size=1)
-
-    # replicate for src data
-    dcf_src = dcf[:, :, None].repeat(1, 1, Nk).to(device)
-    grad_src = grad[:, :, None, :].repeat(1, 1, Nk, 1).to(device)
-    times_src = times[:, :, None].repeat(1, 1, Nk).to(device)
-
-    # offset phases
-    sim_size = mps_recon.shape[1:3]
-    grid = gen_grd(sim_size, device=device)
-    coord_phs = torch.exp(1j * 2 * torch.pi * (grid[None,] * coord_ofs[:, None, None, :].to(grid.device).float()).sum(dim=-1))
-
-    pbar = tqdm(total=Nz, desc="Src/Target data sim slices", leave=True)
-    for z in range(Nz):
-        
-        sim_cfg.enable_kspha = True
-        A_tar = imperf_linop(
-            header,
-            mps=mps_recon[..., z].clone().to(device),
-            trj=trj_orig.clone().to(device),
-            dcf=dcf.clone().to(device),
-            coords=coords_recon[..., z, :].clone(),
-            grad = grad.to(device).clone(),
-            times=times.to(device).clone(),
-            b0 = b0_recon[:, :, z].to(device).clone(),
-            kspha=skopeCoeffs_sim.to(device).clone(), # only z term
-            cfg = deepcopy(sim_cfg),
-            bparams = bparams,
-            fov_shifts=cfg.fov_shifts,
-        )
-
-        for k in range(Nrep):
-            ksp_tar[:, z, k, :, :] = A_tar(x_gt[..., z] * coord_phs[k])
-
-        sim_cfg.enable_kspha = False
-        A_src = imperf_linop(
-            header,
-            mps=mps_recon[..., z].clone().to(device),
-            trj=trj_src_.clone().to(device),
-            dcf=dcf_src.clone(),
-            coords=coords_recon[..., z, :].clone(),
-            grad = grad_src.clone(),
-            times = times_src.clone(),
-            b0 = b0_recon[:, :, z].to(device).clone(),
-            cfg = deepcopy(sim_cfg),
-            bparams = bparams,
-            fov_shifts=cfg.fov_shifts,
-        )
-        for k in range(Nrep):
-            ksp_src[:, z, k, :, :, :] = A_src(x_gt[..., z] * coord_phs[k])
-        
-        pbar.update(1)
-
-    pbar.close()
-
-    cleanup_device(device)
-
-    return ksp_src, ksp_tar
-
-
 def festive_recon_pipeline(
     data_folder: Path,
     device_idx: int,
@@ -320,10 +158,6 @@ def festive_recon_pipeline(
 ) -> FestiveReconPipelineOutput:
 
     device = torch.device(device_idx)
-    data_not_reconnable = cfg.data_not_reconnable # NOTE: for cases like GIRF
-
-    if cfg.simulate:
-        assert skopeCoeffs is not None, "Must provide skopeCoeffs if simulating"
 
     if isinstance(data_folder, str):
         data_folder = Path(data_folder).resolve()
@@ -332,6 +166,10 @@ def festive_recon_pipeline(
         if not cfg_path.exists():
             raise FileNotFoundError(f"Config file {cfg_path} does not exist.")
         cfg = FestiveReconPipelineConfig.from_yaml(cfg_path)
+
+    data_not_reconnable = cfg.data_not_reconnable # NOTE: for cases like GIRF
+    if cfg.simulate and skopeCoeffs is None:
+        raise ValueError("Must provide skopeCoeffs if simulating")
 
     if cfg.N_est_y is None:
         cfg.N_est_y = cfg.N_est_x
@@ -641,50 +479,61 @@ def festive_recon_pipeline(
     invalid_mask = (trj_src_scale.norm(p=torch.inf, dim=-1) > 1.0).any(dim=-1)  # [Nrp, Nt, Npe]
     valid_mask = ~invalid_mask
 
-    """
-    Target data 
-    """
-    if cfg.simulate:
-        # Simulate source and target data, assuming skope coeffs as ground truth imperfection
+    # Use the same interpolation window and batch boundaries for source and target.
+    Nrep, _, Npe, Nsrc, _ = trj_src.shape
+    src_bs = int(256 * (9.0 / (interp_twidth * 1000)) * (dev_mem_gb / 48) * (25 * 9) / (Nrep * Npe * Nsrc))
+    src_bs = max(min(src_bs, 512), 2)
 
-        # Simulating without T2s for now
-        logger.info(f"Simulating source and target data with Skope model...")
-        src_data_dir = data_folder / save_name / "sim_data"
-        if not src_data_dir.exists() and cfg.save:
-            src_data_dir.mkdir(parents=True, exist_ok=True)
+    if cfg.simulate:
+        if init_est or remove_coco_src_data:
+            raise ValueError("EPSI simulation does not support initial estimates or spatial COCO correction")
+        if skopeCoeffs.shape != (*times.shape, 16):
+            raise ValueError("Expected 16 Skope coefficients per target sample and shot")
+        if not skopeCoeffs.is_floating_point() or not torch.isfinite(skopeCoeffs).all():
+            raise ValueError("Skope coefficients must be finite real values")
+
+        src_data_pth = save_folder / "sim_data" / f"ksp_src_{cfg.K_src}x{cfg.K_src_y}.pt"
         if cfg.src_data_pth is not None:
             src_data_pth = Path(cfg.src_data_pth)
+
+        # Older caches used a fixed target reconstruction instead of the EPSI echoes.
+        sim_data = None
+        if not cfg.regen_src and src_data_pth.exists():
+            sim_data = torch.load(src_data_pth, map_location="cpu", weights_only=True, mmap=True)
+        if sim_data is not None and sim_data.get("epsi_skope", False):
+            logger.info(f"Loading simulated EPSI data from {src_data_pth}...")
+            ksp_src, ksp_tar = sim_data["ksp_src"], sim_data["ksp_tar"]
         else:
-            src_data_pth = src_data_dir / f"ksp_src_{cfg.K_src}x{cfg.K_src_y}.pt"
-        if (not cfg.regen_src) and src_data_pth.exists():
-            logger.info(f"Loading pre-computed ksp_src from {src_data_pth}...")
-            sim_data = torch.load(src_data_pth, map_location="cpu", weights_only=True)
-            ksp_src = sim_data["ksp_src"]
-            ksp_tar = sim_data["ksp_tar"]
-        else:
-            # simulate without magnitude changes
-            ksp_src, ksp_tar = sim_src_tar(
-                header,
-                cfg,
-                device,
-                ksp_tar[:, :, rp_nom_idx].clone().to(device),
-                trj_orig.to(device),
-                festive_kernel.to(device),
-                coord_ofs.to(device),
-                grad.to(device),
-                dcf.to(device),
-                times.to(device),
-                im_size_rec,
-                mps_recon,
-                b0_recon,
-                coords_recon,
-                skopeCoeffs=skopeCoeffs.to(device),
-                remove_coco_src_data=remove_coco_src_data,
+            logger.info("Simulating source and target data from EPSI coil images...")
+            coords_src = get_imaging_coordinates(header, epti_coil_imgs.shape[2:4], fov_shifts=cfg.fov_shifts)
+            bases = form_spherical_bases(*coords_src.unbind(-1), order=3)
+            st_phase_lr = (
+                skopeCoeffs.permute(2, 0, 1).to(device, torch.float32),  # B Nt Npe, radians
+                bases.permute(3, 2, 0, 1).to(device, torch.float32),     # B Nz Nx Ny
             )
-                    
-            # save
+            interp_args = dict(
+                recons=epti_coil_imgs.permute(0, 1, 4, 2, 3).contiguous(),
+                recons_tt=TEs.to(device),
+                trj_tt=times[:, 0].to(device),
+                valid_mask=valid_mask,
+                batch_size=src_bs,
+                interp_twidth=interp_twidth,
+                interp_backend="torch",
+                device=device,
+                verbose=True,
+            )
+            ksp_src = epti_interp_to_src_trj_interp_img_space(trj_src=trj_src.to(device), **interp_args)
+
+            # Apply the Skope phase only at the nominal kernel point of each offset.
+            ksp_tar = epti_interp_to_src_trj_interp_img_space(
+                trj_src=trj_tar.unsqueeze(-2).to(device),
+                st_phase_lr=st_phase_lr,
+                **interp_args,
+            ).squeeze(-1)
+
             if cfg.save and cfg.save_src_data:
-                torch.save(dict(ksp_src=ksp_src, ksp_tar=ksp_tar), src_data_pth)
+                src_data_pth.parent.mkdir(parents=True, exist_ok=True)
+                torch.save(dict(ksp_src=ksp_src, ksp_tar=ksp_tar, epsi_skope=True), src_data_pth)
     else:
         """
         Make true source data from EPTI
@@ -700,10 +549,6 @@ def festive_recon_pipeline(
             logger.info(f"Loading pre-computed ksp_src from {src_data_pth}...")
             ksp_src = torch.load(src_data_pth, map_location="cpu", weights_only=True)
         else:
-            # heuristic on what fits in 48GB GPU
-            src_bs = int(256 * (9.0/(interp_twidth*1000)) * (dev_mem_gb / 48) * (25 * 9) / (trj_src.shape[0] * trj_src.shape[2] * trj_src.shape[3]))
-            src_bs = max(min(src_bs, 512), 2)
-            
             st_phase_lr = None
             st_phase = None
             remove_spatial_coco_blips = False

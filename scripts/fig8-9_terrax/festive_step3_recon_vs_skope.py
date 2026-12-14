@@ -205,5 +205,5 @@ recons_plot = run_recon(
 launch_comparative_viewer(
     recons_plot, "xyz", "xy", 
     title=f"{args.scan_name}: TerraX 300um Spiral",
-    config_path = f"./pyeyes-configs/skope-v-festive-{args.scan_name}.yaml",
+    config_path = Path(__file__).resolve().parent / "pyeyes-configs" / f"skope-v-festive-{args.scan_name}.yaml",
 )

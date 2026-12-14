@@ -26,6 +26,17 @@ SKOPE_DELAYS = {
     "stitch": 5.2,
 }
 
+def fit_kspace_shift(trj_nom: torch.Tensor, phase: torch.Tensor, fit_tslc: slice = slice(None)) -> torch.Tensor:
+    """Fit the phase from an in-plane probe offset over fit_tslc and evaluate it over the full readout."""
+    trj = trj_nom.double()
+    A = trj[fit_tslc].reshape(-1, 2)
+    b = phase[fit_tslc].double().reshape(-1)
+    fit = torch.linalg.lstsq(A, b, driver="gelsd")
+    if fit.rank.item() != 2:
+        raise ValueError("Cannot estimate both kx and ky shifts from this trajectory")
+    return (trj @ fit.solution).to(phase.dtype)
+
+
 def load_skope_0p3mm(
     skope_type: Literal["raw", "rescale", "rescale_after_truncated", "stitch"] = "raw",
     normalize_kspace_shifts: bool = True,
@@ -114,20 +125,7 @@ def load_skope_0p3mm(
             skope_data[..., flip_inds] = skope_data[..., flip_inds] * -1
 
     if normalize_kspace_shifts:
-        """
-        Fit any linear phase accruing as a function of kx or ky in the 0th order term (likely due to shift probe coordinate center relative to festive's)
-        model:
-        b0 = a1 * kx + a2 * ky + a3
-
-        then remove a1 * kx + a2 * ky
-        """
-        skope_b0 = skope_data[..., 0]
-        kx = trj_nom[..., 0]
-        ky = trj_nom[..., 1]
-        A = torch.stack([kx, ky, torch.ones_like(kx)], dim=-1)
-        coeffs = torch.linalg.lstsq(A.reshape(-1, 3), skope_b0.reshape(-1)).solution
-        skope_b0_fit = A @ coeffs
-        skope_data[..., 0] -= skope_b0_fit
+        skope_data[..., 0] -= fit_kspace_shift(trj_nom, skope_data[..., 0])
 
     return skope_data
 

@@ -10,7 +10,7 @@ import matplotlib as mpl
 mpl.use("webagg")
 from festive.plot.sh import find_worst_case_phase_sphere
 from festive.fit.sh import SH_COEFFICIENT_NAMES
-from skope_helpers import SKOPE_ROOT, SKOPE_TRUNC_POINT
+from skope_helpers import SKOPE_ROOT, SKOPE_TRUNC_POINT, fit_kspace_shift
 from festive.data_processing.waveforms import shift
 from mr_util.consts import GAMMABAR_HZ_TESLA
 from scipy.io import loadmat
@@ -139,10 +139,7 @@ fit_scale_max = max(fit_scales)
 Nt = skope_kspha.shape[1]
 sh_scales = find_worst_case_phase_sphere((0.2, 0.2, 0.15))
 
-"""
-Solve linear problem where we want to predict khat1 and khat2:
-    k_gscl(t) = gscl * khat_1(t) + (gscl ** 2) * khat_2(t)
-"""
+# Default quadratic model: k_gscl(t) = khat_bias(t) + gscl * khat_1(t) + gscl**2 * khat_2(t)
 K = len(fit_scales)
 Nfit = fit_order + int(fit_bias)
 kt_shp = index_skope_gscale(100).shape  # (Nt, P, Ncoeff)
@@ -207,21 +204,10 @@ if phase_shift_correct:
     print(f"Finding residual kspace phase shift error between predicted and measured kspha at full scale up to truncation point")
     trjd = torch.load(SKOPE_ROOT / "proc" / "trj_nom.pt")
     trj_nom = trjd["trj"] # (Nt, Shot, 2)
-    grad_nom = trjd["grad"] # (Nt, Shot, 2)
-    trj_nom_x = trj_nom[..., 0].clone()
-    trj_nom_y = trj_nom[..., 1].clone() 
     cind = 0
-    print(f"cind={cind}")
-    kspha_pred_0 = kspha_full[:, :, cind].clone() # (Nt, Shot)
-    kspha_act_0 =  torch.from_numpy(index_skope_gscale(100)).float()[:, :, cind].clone() # (Nt, Shot)
-    fit_tslc = slice(0, SKOPE_TRUNC_POINT)
-    kspha_diff_0 = kspha_act_0[fit_tslc] - kspha_pred_0[fit_tslc]
-    arange_feat = torch.arange(kspha_act_0.shape[0], dtype=torch.float32).to(kspha_act_0.device)[:, None].repeat_interleave(kspha_act_0.shape[1], dim=1)
-    A_b0_corr = torch.stack([trj_nom_x[fit_tslc], trj_nom_y[fit_tslc], arange_feat[fit_tslc], torch.ones_like(trj_nom_x[fit_tslc])], dim=-1) # (Nt, Shot, 4)
-    b_b0_corr = kspha_diff_0[fit_tslc] # (Nt, Shot)
-    coeffs_b0_corr = torch.linalg.lstsq(A_b0_corr.reshape(-1, 4), b_b0_corr.reshape(-1)).solution # (3,)
-    kspha_corr_0 = coeffs_b0_corr[0] * trj_nom_x + coeffs_b0_corr[1] * trj_nom_y + coeffs_b0_corr[2] * arange_feat + coeffs_b0_corr[3]
-    kspha_full = kspha_full.clone()
+    kspha_act_0 = torch.from_numpy(index_skope_gscale(100)).float()[:, :, cind]
+    kspha_diff_0 = kspha_act_0 - kspha_full[:, :, cind]
+    kspha_corr_0 = fit_kspace_shift(trj_nom, kspha_diff_0, slice(0, SKOPE_TRUNC_POINT))
     kspha_bases = kspha_bases.clone()
     kspha_bases[:, :, cind, -1] += kspha_corr_0
     kspha_full = kspha_bases.sum(dim=-1)
