@@ -1,17 +1,11 @@
-## Skope Processing
+## Skope processing
 
-### Scripts
+To reproduce the rescaling analysis in Figure S5, run [step 3](skope_step3_rescale_predict.py) using the processed measurements in `data/fig8-9/skope/proc/`.
 
-`skope_step1_est_eddy.m` - This file takes in the output of a simulation of the sequence from Siemens' POET tool, which is a set of DSV files, and generates the estimated vendor-corrected B0 eddy current term that will need to be removed from the raw skope measurements.
+The first two steps document how those inputs were prepared. They require MATLAB and external tools.
 
-`skope_step2_save_ksphas_scale.py` - This file saves all of the .kspha from each of the scales collected in the rescale experiment into one numpy array.
+1. [skope_step1_est_eddy.m](skope_step1_est_eddy.m) uses Siemens POET simulation outputs and UndoECC tools to estimate the vendor's zeroth-order eddy-current correction.
+2. [skope_step2_save_ksphas_scales.py](skope_step2_save_ksphas_scales.py) uses the MATLAB Engine for Python and licensed Skope software to process measurements across gradient scales.
+3. [skope_step3_rescale_predict.py](skope_step3_rescale_predict.py) predicts the full-scale coefficients and joins the prediction to the measured trace for reconstruction.
 
-`skope_step3_rescale_predict.py` - This script runs the rescale prediction model to get the final skope coefficients used in recon.
-
-### Disclaimer
-
-Step1 and Step2 are not currently re-runnable as they require an external library for extracting skope coefficients supplied by Skope (requires liscence).
-
-However Step 3 demonstrates how to actually run our rescale prediction using collected and processed skope ksphas at the different gradient scales as described.
-
-For skope stitching, our implementation merely uses code from the source paper.
+The stitched measurements were processed using the original authors' toolbox.

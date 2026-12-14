@@ -57,8 +57,3 @@ without assuming that the first feature represents z or that slices are sorted.
   masking/subsampling aligned, finite nonnegative weight validation and preserved
   precision. The existing binary image-magnitude masking default is unchanged;
   no continuous-weighting flag or experimental regularizer is introduced.
-
-Focused numerical checks: `python -m unittest discover -s dev -p test_estimation.py -v`.
-The production MAGNUS grid and multislice figures are in
-`scripts/paper/fig5-7_magnus/combination_study/`; the earlier experimental snapshot
-and results remain unchanged under `ablations/`.

@@ -24,7 +24,7 @@ mamba activate festive
 
 ## Contents
 
-The FESTiVE package is in [src](src). The scripts used to generate each figure in the paper are in [scripts](scripts). The excpetion is the results for Figure 7; this in vivo data remains un-published and intends to be released at a future date with a follow-up publication.
+The FESTiVE package is in [src](src). The [scripts](scripts) directory contains the experiments listed below. We plan to release the MAGNUS in vivo diffusion data for Figures 7, S7 and S8 separately with a follow-up publication.
 
 | Figure | Coverage | Scripts |
 | --- | --- | --- |
@@ -38,14 +38,16 @@ The FESTiVE package is in [src](src). The scripts used to generate each figure i
 
 For UHP, select `--run-name spiral` or `--run-name rosette` in each step.
 
-Note that running the scripts requires downloading our data, which is listed in the section below. After downloading, unzip the tarball to the root of this project directory (so data should live at ./data/fig{#})
+For Skope rescaling (S5), start at step 3 with the supplied processed measurements. [Steps 1–2](scripts/fig8-9_terrax/skope/README.md) require external software.
+
+Extract the data archive at the repository root so that the figure directories are under `./data/`.
 
 ### Downloading data
 
 TODO
 
 ### Sequence Availability
-Due to vendor code sharing agreements, the root pulse sequences are unavailable publically. If you have a research agreements with GE or Siemens and would like to use the compiled FESTIVE sequence for your own system gradient characterization, please reach out to the corresponding author.
+Vendor agreements restrict public distribution of the pulse sequence source code. If you have a research agreement with GE or Siemens, contact the corresponding author about using the compiled FESTiVE sequence on your system.
 
 Both EPIC and IDEA load the gradient waveforms from a vendor-neutral `GRADSPEC` file at scan time. See [srctar.py](src/festive/grad_design/srctar.py) and the [Terra.X 300 µm example](scripts/fig8-9_terrax/festive_step1_build_gradspec.py).
 
