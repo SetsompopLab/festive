@@ -24,7 +24,7 @@ mamba activate festive
 
 ### Downloading data
 
-The accompanying datase is available from the [Stanford Digital Repository](https://purl.stanford.edu/bj377cx2915).
+The accompanying dataset is available from the [Stanford Digital Repository](https://purl.stanford.edu/bj377cx2915).
 
 From the repository root, run:
 

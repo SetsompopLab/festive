@@ -25,7 +25,7 @@ numerator, denominator = butter(4, 10000 / (1 / (2 * dt)), "low")
 scales = load_tensor(DATA_ROOT / "reference/plot_scales.pt")["scales"].numpy()
 coefficients = {
     "Skope": load_tensor(DATA_ROOT / "skope/ro21.pt"),
-    "FESTiVE (Real": festive["coeffs"],
+    "FESTiVE (Real)": festive["coeffs"],
     "FESTiVE (Sim)": load_coefficients(scan, sim_folder)["coeffs"],
 }
 

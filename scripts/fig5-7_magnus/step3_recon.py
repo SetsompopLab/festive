@@ -59,8 +59,8 @@ def main(args: Args):
         "Skope": ("skope", skope),
         "Grad Uncorrected": ("uncorrected", None),
         "Skope 0/1st Only": ("skope_linear", linear_skope),
-        "FESTiVE (Real Data)": ("festive", load_coefficients(scan, "festive")["coeffs"]),
-        "FESTiVE (Simulated)": ("festive_sim", load_coefficients(scan, "festive-sim")["coeffs"]),
+        "Festive (Real Data)": ("festive", load_coefficients(scan, "festive")["coeffs"]),
+        "Festive (Simulated)": ("festive_sim", load_coefficients(scan, "festive-sim")["coeffs"]),
     }
     cfg = TargetReconPipelineConfig(
         save=True,
