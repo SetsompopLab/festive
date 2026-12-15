@@ -22,6 +22,20 @@ mamba env create -f env.yml
 mamba activate festive
 ```
 
+### Downloading data
+
+The accompanying datase is available from the [Stanford Digital Repository](https://purl.stanford.edu/bj377cx2915).
+
+From the repository root, run:
+
+```bash
+bash scripts/download_data.sh
+```
+
+The script downloads the 52 GB archive, verifies its SHA-256 checksum, extracts it into `./data/`, and removes the downloaded archive.
+Approximately 120 GB of free disk space is required during installation,
+and 62 GB afterward. Interrupted downloads can be resumed by rerunning the command.
+
 ## Contents
 
 The FESTiVE package is in [src](src). The [scripts](scripts) directory contains the experiments listed below. We plan to release the MAGNUS in vivo diffusion data for Figures 7, S7 and S8 separately with a follow-up publication.
@@ -39,12 +53,6 @@ The FESTiVE package is in [src](src). The [scripts](scripts) directory contains 
 For UHP, select `--run-name spiral` or `--run-name rosette` in each step.
 
 For Skope rescaling (S5), start at step 3 with the supplied processed measurements. [Steps 1–2](scripts/fig8-9_terrax/skope/README.md) require external software.
-
-Extract the data archive at the repository root so that the figure directories are under `./data/`.
-
-### Downloading data
-
-TODO
 
 ### Sequence Availability
 Vendor agreements restrict public distribution of the pulse sequence source code. If you have a research agreement with GE or Siemens, contact the corresponding author about using the compiled FESTiVE sequence on your system.
